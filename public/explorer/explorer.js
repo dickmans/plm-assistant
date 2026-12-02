@@ -61,6 +61,24 @@ const M = {
     role: (id) => S.model.roles.find((r) => String(r.id) === String(id)),
     wsName: (id) => S.model.workspaces.find((w) => String(w.id) === String(id))?.name ?? `#${id}`
 };
+// all relationships of the model: the extracted ones plus the ones implied by workspace-based picklists
+// (a field with a "[WS] ..." picklist can link items of the picklist's workspace, e.g. Problem Reports > Affected Item)
+function allRelations(m = S.model) {
+    if (m._allRel) return m._allRel;
+    const target = new Map(m.picklists.filter((p) => p.workspaceId != null).map((p) => [p.id, p.workspaceId]));
+    const agg = new Map();
+    for (const w of m.workspaces) {
+        for (const [f, where] of [...w.fields.map((x) => [x, null]), ...w.gridFields.map((x) => [x, 'grid'])]) {
+            const t = f.picklist && target.get(f.picklist);
+            if (t == null) continue;
+            const k = `${w.id}|${t}`;
+            if (!agg.has(k)) agg.set(k, { workspaceId: w.id, workspaceName: w.name, relatedWorkspaceId: t, relatedWorkspaceName: m.workspaces.find((x) => x.id === t)?.name ?? `#${t}`, type: 'picklist', fields: [] });
+            agg.get(k).fields.push(where ? `${f.name} (grid)` : f.name);
+        }
+    }
+    m._allRel = [...m.relations, ...agg.values()];
+    return m._allRel;
+}
 const wsLink = (id, label) => h('span', { class: 'chip link', onclick: () => go({ view: 'workspaces', ws: id, sub: null }) }, label ?? M.wsName(id));
 const scriptLink = (id, label) => h('span', { class: 'chip link', onclick: () => go({ view: 'scripts', script: id }) }, label ?? M.script(id)?.uniqueName ?? `#${id}`);
 
@@ -170,12 +188,12 @@ function wsScripts(w) {
     return t;
 }
 function wsRelated(w) {
-    const rel = S.model.relations.filter((r) => r.workspaceId === w.id), inc = S.model.relations.filter((r) => r.relatedWorkspaceId === w.id);
+    const all = allRelations(), rel = all.filter((r) => r.workspaceId === w.id), inc = all.filter((r) => r.relatedWorkspaceId === w.id);
     const out = h('div');
     for (const [title, rows, key] of [['Uses (outgoing)', rel, 'relatedWorkspaceId'], ['Used by (incoming)', inc, 'workspaceId']]) {
         out.append(h('h3', null, title));
         if (!rows.length) out.append(h('div', { class: 'muted' }, 'none'));
-        for (const r of rows) out.append(h('span', null, wsLink(r[key]), h('span', { class: 'muted' }, ` ${r.type}  `)));
+        for (const r of rows) out.append(h('div', null, wsLink(r[key]), h('span', { class: 'muted' }, ` ${r.type}${relFields(r)}`)));
     }
     return out;
 }
@@ -187,22 +205,24 @@ function wsAccess(w) {
 }
 
 // ---- relationship graph ----------------------------------------------------------------------------------------------
-const REL_COLORS = { relationships: 'var(--rel-relationships)', bom: 'var(--rel-bom)', 'managed-items': 'var(--rel-managed)', project: 'var(--rel-project)' };
+const REL_COLORS = { relationships: 'var(--rel-relationships)', bom: 'var(--rel-bom)', 'managed-items': 'var(--rel-managed)', project: 'var(--rel-project)', picklist: 'var(--rel-picklist)' };
+const REL_LABELS = { picklist: 'picklist (item selection in a field)' };
+const relFields = (r) => (r.fields?.length ? ` via ${r.fields.join(', ')}` : '');
 function viewGraph() {
     const m = S.model, root = h('div', { class: 'split' });
     const types = Object.keys(REL_COLORS), on = new Set((S.nav.types || types.join(',')).split(','));
     const cats = m.categories.map((c) => c.name), order = [...m.workspaces].sort((a, b) => (cats.indexOf(a.category?.name) - cats.indexOf(b.category?.name)) || cmp(a.name, b.name));
     const R = 330, cx = 470, cy = 430, pos = new Map(order.map((w, i) => { const a = (i / order.length) * 2 * Math.PI - Math.PI / 2; return [w.id, { x: cx + R * Math.cos(a), y: cy + R * Math.sin(a), a }]; }));
-    const sel = S.nav.ws, rels = m.relations.filter((r) => on.has(r.type) && pos.has(r.workspaceId) && pos.has(r.relatedWorkspaceId));
+    const sel = S.nav.ws, rels = allRelations().filter((r) => on.has(r.type) && pos.has(r.workspaceId) && pos.has(r.relatedWorkspaceId));
     const isHot = (r) => sel && (String(r.workspaceId) === String(sel) || String(r.relatedWorkspaceId) === String(sel));
     const svg = sv('svg', { viewBox: '0 0 940 880', width: 940, height: 880 });
     for (const r of rels) {
         const a = pos.get(r.workspaceId), b = pos.get(r.relatedWorkspaceId);
         if (r.workspaceId === r.relatedWorkspaceId) { svg.append(sv('circle', { cx: a.x + 14 * Math.cos(a.a), cy: a.y + 14 * Math.sin(a.a), r: 8, fill: 'none', stroke: REL_COLORS[r.type], 'stroke-width': 1.5, opacity: sel && !isHot(r) ? 0.1 : 0.8 })); continue; }
         const hot = isHot(r);
-        svg.append(sv('path', { d: `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`, fill: 'none', stroke: REL_COLORS[r.type], 'stroke-width': hot ? 2.4 : 1, opacity: sel ? (hot ? 0.95 : 0.07) : 0.4 }, sv('title', null, `${r.workspaceName} → ${r.relatedWorkspaceName} (${r.type})`)));
+        svg.append(sv('path', { d: `M${a.x},${a.y} Q${cx},${cy} ${b.x},${b.y}`, fill: 'none', stroke: REL_COLORS[r.type], 'stroke-width': hot ? 2.4 : 1, opacity: sel ? (hot ? 0.95 : 0.07) : 0.4 }, sv('title', null, `${r.workspaceName} → ${r.relatedWorkspaceName} (${r.type}${relFields(r)})`)));
     }
-    const connected = new Set(m.relations.flatMap((r) => [r.workspaceId, r.relatedWorkspaceId]));
+    const connected = new Set(allRelations().flatMap((r) => [r.workspaceId, r.relatedWorkspaceId]));
     for (const w of order) {
         const p = pos.get(w.id), right = Math.cos(p.a) >= 0, deg = (p.a * 180) / Math.PI, ci = cats.indexOf(w.category?.name);
         const near = sel && (String(w.id) === String(sel) || rels.some((r) => isHot(r) && (r.workspaceId === w.id || r.relatedWorkspaceId === w.id)));
@@ -213,7 +233,7 @@ function viewGraph() {
             sv('title', null, `${w.name} (${w.category?.name || ''})`)));
     }
     const side = h('div', { class: 'side', style: 'width:300px' });
-    side.append(h('h3', { style: 'margin-top:0' }, 'Relationship types'), types.map((t) => h('label', { style: 'display:block' }, h('input', { type: 'checkbox', checked: on.has(t), onchange: (e) => { e.target.checked ? on.add(t) : on.delete(t); go({ types: [...on].join(',') || 'none' }); } }), ' ', h('span', { class: 'dot', style: `background:${REL_COLORS[t]}` }), t)),
+    side.append(h('h3', { style: 'margin-top:0' }, 'Relationship types'), types.map((t) => h('label', { style: 'display:block' }, h('input', { type: 'checkbox', checked: on.has(t), onchange: (e) => { e.target.checked ? on.add(t) : on.delete(t); go({ types: [...on].join(',') || 'none' }); } }), ' ', h('span', { class: 'dot', style: `background:${REL_COLORS[t]}` }), REL_LABELS[t] || t)),
         h('h3', null, 'Categories'), h('div', { class: 'legend' }, cats.map((c, i) => h('div', null, h('span', { class: 'dot', style: `background:${PALETTE(i)}` }), c))),
         S.report ? h('p', { class: 'muted' }, 'A yellow outline marks workspaces with changes.') : null);
     if (sel && M.ws(sel)) { const w = M.ws(sel); side.append(h('h3', null, w.name), h('div', null, h('span', { class: 'chip link', onclick: () => go({ view: 'workspaces', ws: sel, sub: 'fields' }) }, 'Open workspace')), wsRelated(w), h('div', { class: 'muted' }, 'Click the background to clear the selection.')); }
@@ -344,10 +364,122 @@ function viewScripts() {
 }
 
 // ---- access ----------------------------------------------------------------------------------------------------------
+// ---- access helpers: workspace filter, user permissions --------------------------------------------------------------
+const TENANT_LEVEL = 'tenant';   // value of the workspace filter for roles that do not belong to a workspace
+const roleInWs = (r, ws) => !ws || (ws === TENANT_LEVEL ? r.workspaceId == null : String(r.workspaceId) === String(ws));
+function wsSelect(value, param, withTenant) {
+    const ids = new Set(S.model.roles.map((r) => r.workspaceId).filter((x) => x != null));
+    const opts = [['', 'All workspaces'], ...(withTenant ? [[TENANT_LEVEL, 'Tenant-level roles (no workspace)']] : []), ...S.model.workspaces.filter((w) => ids.has(w.id)).sort((a, b) => cmp(a.name, b.name)).map((w) => [String(w.id), w.name])];
+    return h('select', { title: 'Filter by workspace', onchange: (e) => go({ [param]: e.target.value || null }) }, opts.map(([v, l]) => h('option', { value: v, selected: v === String(value || '') }, l)));
+}
+// every user (from users.json and from the group assignments) with the roles gained through groups: roleId -> group names
+function userAccess(m = S.model) {
+    if (m._ua) return m._ua;
+    const info = new Map(m.users.map((u) => [u.userId, u])), ids = [...new Set([...m.users.map((u) => u.userId), ...m.userGroups.map((a) => a.userId)])];
+    m._ua = ids.sort(cmp).map((id) => {
+        const groups = m.userGroups.filter((a) => a.userId === id), roles = new Map();
+        for (const g of groups) for (const gr of m.groupRoles.filter((x) => x.groupId === g.groupId)) { if (!roles.has(gr.roleId)) roles.set(gr.roleId, new Set()); roles.get(gr.roleId).add(g.groupName); }
+        const u = info.get(id);
+        return { id, name: u?.displayName || id, admin: Boolean(u?.tenantAdmin), groups: groups.map((g) => g.groupName), roles };
+    });
+    return m._ua;
+}
+// effective permissions of a user in a workspace (or at tenant level): the union over all roles of that workspace the user holds; value = names of the roles granting it
+function effective(user, ws, m = S.model) {
+    const out = new Map();
+    for (const [roleId] of user.roles) {
+        const r = M.role(roleId);
+        if (!r || (ws === TENANT_LEVEL ? r.workspaceId != null : String(r.workspaceId) !== String(ws))) continue;
+        for (const n of r.permissions) { if (!out.has(n)) out.set(n, []); out.get(n).push(r.shortName); }
+    }
+    return out;
+}
+function userPermissions() {
+    const m = S.model, nav = S.nav, mode = nav.upm === 'effective' ? 'effective' : 'roles', flip = nav.flip === '1', ws = nav.uws || '', uq = (nav.uq || '').toLowerCase();
+    const users = userAccess(m).filter((u) => !uq || `${u.id} ${u.name}`.toLowerCase().includes(uq));
+    const byName = new Map(m.permissions.map((p) => [p.name, p]));
+    const permOrder = (a, b) => cmp(byName.get(a)?.groupName, byName.get(b)?.groupName) || cmp(byName.get(a)?.title, byName.get(b)?.title);
+    const ptitle = (n) => byName.get(n)?.title || n;
+    const wrap = h('div');
+    const seg = (k, l) => h('a', { class: k === mode ? 'on' : '', onclick: () => go({ upm: k, flip: nav.flip }) }, l);
+    wrap.append(h('div', { class: 'toolbar' },
+        h('div', { class: 'tabs', style: 'margin:0' }, seg('roles', 'Granted by role'), seg('effective', 'Effective permissions')),
+        wsSelect(ws, 'uws', true),
+        h('input', { type: 'search', placeholder: 'Filter users', value: nav.uq || '', onchange: (e) => go({ uq: e.target.value || null }) }),
+        h('label', { title: 'Swap rows and columns' }, h('input', { type: 'checkbox', checked: flip, onchange: (e) => go({ flip: e.target.checked ? '1' : null }) }), ' Users as rows')));
+    const userHead = (u) => h('span', { title: `${u.id}\n${u.admin ? 'Tenant administrator\n' : ''}Groups: ${u.groups.join(', ') || 'none'}` }, u.name);
+    if (!users.length) return wrap.append(h('p', { class: 'muted' }, 'No users match.')) || wrap;
+
+    if (mode === 'roles') {
+        // rows (or columns when flipped): permissions grouped by role; a cell is marked when the user holds the role through one of their groups
+        const roles = m.roles.filter((r) => roleInWs(r, ws)).sort((a, b) => cmp(M.wsName(a.workspaceId), M.wsName(b.workspaceId)) || cmp(a.shortName, b.shortName));
+        const cols = roles.reduce((n, r) => n + r.permissions.length + 1, 0);
+        wrap.append(h('p', { class: 'muted' }, `${roles.length} roles, ${cols - roles.length} role permissions. A cell is marked when the user holds the role through a group (hover for the groups).`));
+        if (flip && cols > 700) return wrap.append(h('p', { class: 'pad' }, 'Too many columns to show with users as rows. Pick a workspace in the filter above or switch the layout back.')) || wrap;
+        const via = (u, r) => u.roles.get(r.id);
+        const tip = (u, r, p) => `${u.name} › ${r.shortName}${p ? ': ' + ptitle(p) : ''}\nvia ${[...via(u, r)].join(', ')}`;
+        const t = h('table', { class: 'matrix up' });
+        if (!flip) {
+            t.append(h('tr', null, h('th', { class: 'r' }, 'Role / permission'), users.map((u) => h('th', { class: 'uh' }, userHead(u)))));
+            for (const r of roles) {
+                t.append(h('tr', { class: 'rolehead' }, h('td', { class: 'r' }, h('strong', null, r.shortName), r.workspaceId != null ? h('span', { class: 'muted' }, `  ${M.wsName(r.workspaceId)}`) : h('span', { class: 'muted' }, '  tenant-level')), users.map((u) => h('td', { class: via(u, r) ? 'on' : '', title: via(u, r) ? tip(u, r) : null }, via(u, r) ? '●' : ''))));
+                for (const n of [...r.permissions].sort(permOrder)) t.append(h('tr', null, h('td', { class: 'r ind' }, ptitle(n)), users.map((u) => h('td', { class: via(u, r) ? 'on' : '', title: via(u, r) ? tip(u, r, n) : null }))));
+            }
+        } else {
+            const head1 = h('tr', null, h('th', { class: 'r', rowspan: 2 }, 'User')), head2 = h('tr');
+            for (const r of roles) { head1.append(h('th', { colspan: r.permissions.length + 1, class: 'rg', title: `${r.shortName}${r.workspaceId != null ? ' · ' + M.wsName(r.workspaceId) : ''}` }, r.shortName)); head2.append(h('th', { class: 'rot' }, h('div', null, '(role)')), [...r.permissions].sort(permOrder).map((n) => h('th', { class: 'rot', title: byName.get(n)?.longName || ptitle(n) }, h('div', null, ptitle(n))))); }
+            t.append(head1, head2);
+            for (const u of users) t.append(h('tr', null, h('td', { class: 'r' }, userHead(u)), roles.map((r) => { const v = via(u, r); return [h('td', { class: v ? 'on' : '', title: v ? tip(u, r) : null }), r.permissions.map((n) => h('td', { class: v ? 'on' : '', title: v ? tip(u, r, n) : null }))]; })));
+        }
+        wrap.append(h('div', { class: 'mxscroll' }, t));
+        return wrap;
+    }
+
+    // effective permissions
+    if (!ws) {
+        // all workspaces: how many permissions each user effectively has per workspace; click a cell to see the permissions
+        const wss = [{ id: TENANT_LEVEL, name: 'Tenant-level (no workspace)' }, ...m.workspaces.filter((w) => m.roles.some((r) => r.workspaceId === w.id))].filter((w, i) => i || m.roles.some((r) => r.workspaceId == null));
+        const total = (id) => new Set(m.roles.filter((r) => roleInWs(r, String(id))).flatMap((r) => r.permissions)).size;
+        wrap.append(h('p', { class: 'muted' }, 'Per workspace, the permissions of all roles of that workspace that the user holds through any group are combined. The number is the count of distinct effective permissions; click a number to see them.'));
+        const cell = (u, w) => { const n = effective(u, w.id).size; return h('td', { class: n ? 'num on' : 'num', title: `${u.name} in ${w.name}: ${n} permissions`, onclick: () => go({ uws: w.id }) }, n || ''); };
+        const t = h('table', { class: 'matrix up' });
+        if (!flip) {
+            t.append(h('tr', null, h('th', { class: 'r' }, 'Workspace'), users.map((u) => h('th', { class: 'uh' }, userHead(u)))));
+            for (const w of [...wss].sort((a, b) => (a.id === TENANT_LEVEL ? -1 : b.id === TENANT_LEVEL ? 1 : cmp(a.name, b.name)))) t.append(h('tr', null, h('td', { class: 'r', title: `${total(w.id)} permissions available in roles` }, w.name), users.map((u) => cell(u, w))));
+        } else {
+            const sorted = [...wss].sort((a, b) => (a.id === TENANT_LEVEL ? -1 : b.id === TENANT_LEVEL ? 1 : cmp(a.name, b.name)));
+            t.append(h('tr', null, h('th', { class: 'r' }, 'User'), sorted.map((w) => h('th', { class: 'rot', title: w.name }, h('div', null, w.name)))));
+            for (const u of users) t.append(h('tr', null, h('td', { class: 'r' }, userHead(u)), sorted.map((w) => cell(u, w))));
+        }
+        wrap.append(h('div', { class: 'mxscroll' }, t));
+        return wrap;
+    }
+    const wsName = ws === TENANT_LEVEL ? 'Tenant-level roles' : M.wsName(ws), eff = users.map((u) => effective(u, ws));
+    const names = [...new Set(m.roles.filter((r) => roleInWs(r, ws)).flatMap((r) => r.permissions))].sort(permOrder);
+    wrap.append(h('p', { class: 'muted' }, `${wsName}: ${names.length} permissions exist in the roles of this workspace. A cell is marked when any role of this workspace that the user holds grants the permission (hover for the roles).`));
+    const tip = (u, e, n) => `${u.name}: ${ptitle(n)}\nGranted by ${e.get(n).join(', ')}`;
+    const t = h('table', { class: 'matrix up' });
+    if (!flip) {
+        t.append(h('tr', null, h('th', { class: 'r' }, 'Permission'), users.map((u) => h('th', { class: 'uh' }, userHead(u)))));
+        t.append(h('tr', { class: 'rolehead' }, h('td', { class: 'r' }, h('strong', null, 'Effective permissions')), users.map((u, i) => h('td', { class: 'num' }, eff[i].size))));
+        let last = null;
+        for (const n of names) {
+            const g = byName.get(n)?.groupName || 'Other';
+            if (g !== last) { t.append(h('tr', { class: 'rolehead' }, h('td', { class: 'r', colspan: users.length + 1 }, h('strong', null, g)))); last = g; }
+            t.append(h('tr', null, h('td', { class: 'r ind', title: byName.get(n)?.longName }, ptitle(n)), users.map((u, i) => h('td', { class: eff[i].has(n) ? 'on' : '', title: eff[i].has(n) ? tip(u, eff[i], n) : null }))));
+        }
+    } else {
+        t.append(h('tr', null, h('th', { class: 'r' }, 'User'), h('th', { class: 'rot' }, h('div', null, 'Effective permissions')), names.map((n) => h('th', { class: 'rot', title: byName.get(n)?.longName || ptitle(n) }, h('div', null, `${byName.get(n)?.groupName || 'Other'}: ${ptitle(n)}`)))));
+        users.forEach((u, i) => t.append(h('tr', null, h('td', { class: 'r' }, userHead(u)), h('td', { class: 'num' }, eff[i].size), names.map((n) => h('td', { class: eff[i].has(n) ? 'on' : '', title: eff[i].has(n) ? tip(u, eff[i], n) : null })))));
+    }
+    wrap.append(h('div', { class: 'mxscroll' }, t));
+    return wrap;
+}
+
 function viewAccess() {
-    const m = S.model, sub = S.nav.sub || 'groups';
+    const m = S.model, sub = S.nav.sub || 'matrix';
     const root = h('div', { class: 'split', style: 'flex-direction:column' });
-    root.append(h('div', { class: 'tabs', style: 'margin:0;padding:4px 12px 0' }, [['groups', 'Groups'], ['roles', 'Roles'], ['users', 'Users'], ['matrix', 'Permission matrix']].map(([k, l]) => h('a', { class: k === sub ? 'on' : '', onclick: () => go({ sub: k }) }, l))));
+    root.append(h('div', { class: 'tabs', style: 'margin:0;padding:4px 12px 0' }, [['matrix', 'Permission matrix'], ['userperm', 'User permissions'], ['groups', 'Groups'], ['roles', 'Roles'], ['users', 'Users']].map(([k, l]) => h('a', { class: k === sub ? 'on' : '', onclick: () => go({ sub: k }) }, l))));
     const inner = h('div', { class: 'split', style: 'flex:1;min-height:0' });
     root.append(inner);
     const chg = (area, id) => (S.report && CH.get(area, id) ? badge(CH.kind(area, id)) : null);
@@ -380,13 +512,15 @@ function viewAccess() {
         for (const u of m.users) t.append(h('tr', { class: S.report && CH.kind('users', u.userId) }, h('td', { class: 'mono' }, u.userId), h('td', null, u.displayName), h('td', null, u.email), h('td', null, u.licenseType), h('td', null, u.active), h('td', null, u.tenantAdmin ? 'yes' : ''),
             h('td', null, m.userGroups.filter((a) => a.userId === u.userId).map((a) => h('span', { class: 'chip link', onclick: () => go({ sub: 'groups', group: a.groupId }) }, a.groupName)))));
         inner.append(h('div', { class: 'body' }, t));
+    } else if (sub === 'userperm') {
+        inner.append(h('div', { class: 'body' }, userPermissions()));
     } else {
-        const gsel = S.nav.pg || '', rq = (S.nav.rq || '').toLowerCase();
+        const gsel = S.nav.pg || '', rq = (S.nav.rq || '').toLowerCase(), wsel = S.nav.mws || '';
         const perms = [...m.permissions].filter((p) => !gsel || p.groupName === gsel).sort((a, b) => cmp(a.groupName, b.groupName) || cmp(a.title, b.title));
-        const roles = m.roles.filter((r) => !rq || r.shortName.toLowerCase().includes(rq)).sort((a, b) => cmp(a.shortName, b.shortName));
+        const roles = m.roles.filter((r) => (!rq || r.shortName.toLowerCase().includes(rq)) && roleInWs(r, wsel)).sort((a, b) => cmp(a.shortName, b.shortName));
         const t = h('table', { class: 'matrix' }, h('tr', null, h('th', { class: 'r' }, 'Role'), perms.map((p) => h('th', { class: 'rot', title: p.longName || p.title }, h('div', null, `${p.groupName}: ${p.title}`)))));
         for (const r of roles) { const set = new Set(r.permissions); t.append(h('tr', null, h('td', { class: 'r' }, r.shortName), perms.map((p) => h('td', { class: set.has(p.name) ? 'on' : '', title: set.has(p.name) ? `${r.shortName}: ${p.title}` : null })))); }
-        inner.append(h('div', { class: 'body' }, h('div', { style: 'display:flex;gap:8px;margin-bottom:8px' }, h('select', { onchange: (e) => go({ pg: e.target.value || null }) }, [['', 'All permission groups'], ...[...new Set(m.permissions.map((p) => p.groupName))].sort().map((g) => [g, g])].map(([v, l]) => h('option', { value: v, selected: v === gsel }, l))),
+        inner.append(h('div', { class: 'body' }, h('div', { class: 'toolbar' }, wsSelect(wsel, 'mws', true), h('select', { onchange: (e) => go({ pg: e.target.value || null }) }, [['', 'All permission groups'], ...[...new Set(m.permissions.map((p) => p.groupName))].sort().map((g) => [g, g])].map(([v, l]) => h('option', { value: v, selected: v === gsel }, l))),
             h('input', { type: 'search', placeholder: 'Filter roles', value: S.nav.rq || '', onchange: (e) => go({ rq: e.target.value || null }) }), h('span', { class: 'muted' }, `${roles.length} roles × ${perms.length} permissions`)), t));
     }
     return root;
