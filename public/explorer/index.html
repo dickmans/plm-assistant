@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tenant explorer</title>
+<script>(function(){var q=new URLSearchParams(location.search).get("theme"),t=q||localStorage.getItem("explorer-theme")||"auto";document.documentElement.setAttribute("data-theme",t==="auto"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):t)})()</script>
+<link rel="stylesheet" href="explorer.css">
+</head>
+<body>
+<header>
+  <h1>Tenant explorer <span id="tenant" class="muted"></span></h1>
+  <label>Extract <select id="sel-extract"></select></label>
+  <label>Compare with <select id="sel-compare"></select></label>
+  <label>Theme <select id="sel-theme"><option value="auto">Automatic</option><option value="light">Light gray</option><option value="dark">Dark blue</option></select></label>
+  <a id="btn-excel" class="btn" href="#">Download Excel</a>
+</header>
+<nav id="nav"></nav>
+<main id="main"><p class="muted pad">Loading extracts…</p></main>
+<script src="explorer.js"></script>
+</body>
+</html>

@@ -6,3 +6,4 @@ config/ppm-mapping.json
 .DS_Store
 .env
 .env.*
+tenant-extracts/

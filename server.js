@@ -11,6 +11,9 @@ app.use(require('./routes/requirements'));
 app.use(require('./routes/fillempty'));
 app.use(require('./routes/timelines'));
 app.use(require('./routes/datasources'));
+app.use(require('./routes/tenantextract'));
+app.use(require('./routes/tenantcompare'));
+app.use(require('./routes/explorer'));
 
 app.get('/', (req, res) => res.json({ app: 'plm-assistant', ...require('./lib/auth').status() }));
 

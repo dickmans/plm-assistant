@@ -19,6 +19,9 @@ Demo stories with several people (closed-loop change management, requirements) c
 | demo-data-requirements | Requirement Specification for a product and industry: 2 to 4 level requirements structure with assessment and validation data, optional partial approvals, validations (with results, repetitions and some left in progress) and Implemented By links to the engineering BOM; always connects the top level requirement to the product |
 | demo-data-sources | Add sources (suppliers, manufacturer and supplier part numbers, quotes) to the Sourcing tab of items a manufacturer would purchase. Asks for workspace (default Items / 57) and selection conditions, judges each item, researches real sources or invents fictitious ones, and only touches items without sources |
 | setup | Tenant name, Client ID, optional Server-to-Server app, login |
+| tenant-configuration-extract | Read-only extract of the full tenant configuration (workspaces, tabs, fields, computed fields, scripts and sources, script usage and dependencies, workflows, users, groups, roles and assignments, main menu, relationships, general settings, software version) into a timestamped folder of JSON files; keeps the history and can start the comparison with the previous extract |
+| tenant-configuration-comparison | Compares two stored extracts and summarizes added, changed and removed configuration per area visually (chat summary and HTML report with script source diffs) |
+| tenant-configuration-explorer | Opens an interactive explorer for the stored extracts (workspaces and fields, relationship graph, workflow diagrams, scripts and dependencies, groups, roles and permission matrix, picklists, activity timeline of the system and setup logs, changes between extracts) and exports an extract to Excel |
 | update-empty-user-selections | Set the logged-in user in empty Coordinator (Change Approval Templates), Approver (Products) and Users Team (Engineering Project Templates) picklists; existing values are never overwritten |
 | update-timelines | Shift outdated dates of projects, changes, supplier packages, ideas, inspections and audits by whole weeks so the earliest pending activity falls in this or the previous week and durations stay intact |
 
@@ -30,6 +33,20 @@ The skill writes a story (field values, comments, measurements) from the compone
 
 ### Requirements demo data
 The skill writes a story (specification, requirements tree, approvals, validations) from the product and the industry. The server executes it with the real workflow transitions, in an order that avoids editing released requirements. See `.claude/skills/demo-data-requirements/`. Restart `npm start` after pulling this utility.
+
+### Tenant configuration extract and comparison
+The extract skill reads the configuration through the REST API (read-only) and stores it in `tenant-extracts/<tenant>/<timestamp>/`: sorted, volatile-free JSON files plus one `.js` file per script, so an unchanged tenant gives an identical extract and Git diffs only show real changes. The folder is git-ignored for now; to keep the history on GitHub use a private repository, because it contains script sources and user data. The comparison skill writes an HTML report to `tenant-extracts/<tenant>/_reports/`. The software version comes from `/version.txt`. Computed field formula text is not available via the API, so computed fields are listed without formula. See `.claude/skills/tenant-configuration-extract/reference.md`. The extract also contains the picklists and the system and setup logs (logs only since the previous extract). The explorer is served at `http://localhost:8090/explorer/` and the Excel export is stored in `tenant-extracts/<tenant>/_exports/`. Restart `npm start` and run `npm install` after pulling this utility (adds `exceljs`).
+
+### Launching the tenant explorer
+The explorer is a web page served by the local server and reads the stored extracts offline (no tenant login needed once extracts exist).
+1. Start the server if it is not running: `npm start` in the plm-assistant folder (check with `curl localhost:8090/api/status`).
+2. Open it in one of these ways:
+   - Browser: `http://localhost:8090/explorer/`. It opens on the latest extract. Choose another extract at the top and, to highlight changes, an older one under "Compare with".
+   - Terminal: `open "http://localhost:8090/explorer/"`
+   - Claude Code: run the skill **tenant-configuration-explorer** (for example "open the explorer and compare with the previous extract"). The **tenant-configuration-extract** skill can also open it right after an extract.
+3. Direct links: `?extract=<timestamp>` selects an extract, `&compare=<older timestamp>` turns on change highlighting, `#view=<overview|workspaces|graph|workflow|scripts|access|picklists|timeline|changes>` selects a view. Example: `http://localhost:8090/explorer/?extract=<newer>&compare=<older>#view=changes`.
+
+Views: overview, workspaces (fields by section, computed fields, tabs, scripts, relationships, group access), relationship graph, generated workflow diagrams, scripts (source, dependencies, usage), access (groups, roles, users, permission matrix), picklists, timeline of the system and setup logs, and changes between two extracts. "Download Excel" exports the selected extract. The styling follows the Weave design foundations (light gray and dark blue themes, Weave surface levels and color ramps); the Theme selector switches between automatic (follows the system), light gray and dark blue, or add `?theme=light` or `?theme=dark` to the link.
 
 ## Troubleshooting
 If updates to Products fail with a 403 (for example in update-empty-user-selections or the requirements demo, which updates the product), add the permission "Admin Override Workflow Locks" for the Products workspace to your role and run again.
@@ -43,6 +60,7 @@ If updates to Products fail with a 403 (for example in update-empty-user-selecti
 | `config/` | `tenant.json` and `ppm-mapping.json` (git-ignored); `tenant.example.json` shows the format |
 | `.data/` | Tokens (git-ignored) |
 | `work/` | Generated plans, stories, run results and downloaded or generated images (git-ignored) |
+| `tenant-extracts/` | Timestamped tenant configuration extracts and comparison reports (git-ignored for now) |
 | `test/` | Tests with a mocked API |
 
 To add a utility: create `lib/<name>.js` and `routes/<name>.js`, mount the route in `server.js` and add a skill folder.
