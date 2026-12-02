@@ -10,6 +10,7 @@ app.use(require('./routes/closedloop'));
 app.use(require('./routes/requirements'));
 app.use(require('./routes/fillempty'));
 app.use(require('./routes/timelines'));
+app.use(require('./routes/datasources'));
 
 app.get('/', (req, res) => res.json({ app: 'plm-assistant', ...require('./lib/auth').status() }));
 
