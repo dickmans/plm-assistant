@@ -22,7 +22,7 @@ If the request does not say which extract, use the latest. Ask only when the req
 ## 3. Explore
 If the user only asks how to launch it, give the steps (start `npm start`, open `http://localhost:8090/explorer/`, or run this skill) and offer to open it. Otherwise open `http://localhost:8090/explorer/` with `open` (macOS). Deep links:
 - `?extract=<timestamp>` selects an extract (default: latest). `&theme=light|dark` forces the Weave light gray or dark blue theme (default: follows the system).
-- `&compare=<older timestamp>` adds change highlighting (badges in lists, a Changes tab, script source diffs, highlighted workflow states and transitions).
+- `&compare=<older timestamp>` adds change highlighting (badges in lists, a Changes tab, script source diffs, highlighted workflow states and transitions). The Changes tab breaks the changes down by area and by workspace, shows one tab per area, can group them by item or by type of change (labels, sequence, validation, visibility, ...), and opens a slide-in per entry: details for added and removed elements, side-by-side forms, workflows and source for changed ones.
 - `#view=<overview|workspaces|graph|workflow|scripts|access|picklists|timeline|changes>` selects a view, with optional `&ws=<id>`, `&script=<id>`, `&sub=<tab>`.
 
 Tell the user what is in it:

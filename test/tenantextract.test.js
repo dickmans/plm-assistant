@@ -123,3 +123,34 @@ test('explorer model, accumulated logs and Excel export', async () => {
     for (const n of ['Workspaces', 'Workflow transitions', 'Scripts', 'Picklist values', 'Security matrix', 'System log', 'Setup log']) assert.ok(names.includes(n), n);
     assert.equal(wb.getWorksheet('System log').rowCount, 4);   // header + 3 entries
 });
+
+test('extract title is appended to the folder name and shown in the list and the comparison', async () => {
+    const r = await extract.run({ title: '  Before release: 2026.2 / ../x  ' });
+    assert.match(r.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z(-\d+)? Before-release-2026-2-x$/);
+    assert.equal(r.title, 'Before release: 2026.2 / ../x');
+    assert.ok(extract.STAMP_RE.test(r.timestamp));
+    const listed = extract.listExtracts('mock').find((e) => e.timestamp === r.timestamp);
+    assert.equal(listed.title, 'Before release: 2026.2 / ../x');
+    assert.ok(!extract.STAMP_RE.test('2026-01-01T00-00-00Z ../../etc'));
+    assert.ok(!extract.STAMP_RE.test('2026-01-01T00-00-00Z_Title'));
+    const plain = await extract.run({});
+    assert.equal(plain.title, null);
+    assert.ok(!plain.timestamp.includes(' '));
+    const rep = compare.run({ from: r.timestamp, to: plain.timestamp });
+    assert.equal(rep.from.title, 'Before release: 2026.2 / ../x');
+    assert.equal(explorer.find(r.timestamp).dir, listed.dir);
+});
+
+test('changes carry the workspace and the type of change', async () => {
+    const before = await extract.run({});
+    state.formula = !state.formula;
+    const after = await extract.run({});
+    const rep = compare.compareExtracts(extract.listExtracts('mock').find((e) => e.timestamp === before.timestamp).dir, extract.listExtracts('mock').find((e) => e.timestamp === after.timestamp).dir);
+    const ch = rep.areas.flatMap((a) => a.changes).filter((c) => c.kind === 'changed' && c.workspaceId != null);
+    assert.ok(ch.length > 0 && ch.every((c) => c.details.every((d) => compare.CATEGORIES.includes(d.category))));
+    assert.equal(compare.classify({ path: 'displayOrder' }), 'Sequence and layout');
+    assert.equal(compare.classify({ path: 'validators' }), 'Validation');
+    assert.equal(compare.classify({ path: 'visibility' }), 'Visibility and editability');
+    assert.equal(compare.classify({ path: 'customLabel' }), 'Labels and descriptions');
+    state.formula = !state.formula;
+});

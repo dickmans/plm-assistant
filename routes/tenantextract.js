@@ -4,9 +4,10 @@ const extract = require('../lib/tenantextract');
 const router  = express.Router();
 
 // Read-only against the tenant: reads the full configuration and stores it under tenant-extracts/<tenant>/<timestamp>/ (local files only).
+// Optional JSON body { "title": "Before release" } is appended to the folder name after the timestamp.
 // Takes one to several minutes depending on the number of workspaces and scripts.
 router.post('/api/tenant-extract/run', async (req, res, next) => {
-    try { res.json(await extract.run()); } catch (e) { next(e); }
+    try { res.json(await extract.run({ title: req.body?.title })); } catch (e) { next(e); }
 });
 
 // All stored extracts of the configured tenant, oldest first

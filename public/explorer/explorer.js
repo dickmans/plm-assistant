@@ -24,7 +24,8 @@ const sv = (tag, attrs, ...kids) => {
 const api = async (p) => { const r = await fetch(p); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText); return r.headers.get('content-type')?.includes('json') ? r.json() : r.text(); };
 const cmp = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
 const fmtTime = (t) => (t ? t.replace('T', ' ').replace(/\.\d+Z$/, 'Z').replace(/Z$/, ' UTC') : '');
-const stampLabel = (e) => `${e.timestamp.replace('T', ' ').replace(/-(\d\d)-(\d\d)Z/, ':$1:$2Z')}${e.tenantVersion ? '  (' + e.tenantVersion + ')' : ''}`;
+const stampOf = (name) => String(name || '').slice(0, 20).replace('T', ' ').replace(/-(\d\d)-(\d\d)Z/, ':$1:$2Z');
+const stampLabel = (e) => `${e.title ? e.title + ' · ' : ''}${stampOf(e.timestamp)}${e.tenantVersion ? '  (' + e.tenantVersion + ')' : ''}`;
 const clear = (e) => { while (e.firstChild) e.removeChild(e.firstChild); return e; };
 const fmtVal = (v) => (v === null || v === undefined || v === '' ? h('span', { class: 'muted' }, 'empty') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 const plain = (v) => (v === null || v === undefined || v === '' ? 'empty' : typeof v === 'object' ? JSON.stringify(v) : String(v));
@@ -32,7 +33,7 @@ const kv = (...cells) => h('div', { class: 'kv' }, cells.flat().map((x) => h('di
 const PALETTE = (i) => `var(--cat-${i % 12})`;
 
 // ---- state -----------------------------------------------------------------------------------------------------------
-const S = { extracts: [], cur: null, base: null, model: null, logs: null, report: null, nav: { view: 'overview' } };
+const S = { extracts: [], cur: null, base: null, model: null, baseModel: null, logs: null, report: null, slideKey: null, nav: { view: 'overview' } };
 const VIEWS = [['overview', 'Overview'], ['workspaces', 'Workspaces'], ['graph', 'Relationships'], ['workflow', 'Workflows'], ['scripts', 'Scripts'], ['access', 'Access'], ['picklists', 'Picklists'], ['timeline', 'Timeline'], ['changes', 'Changes']];
 
 function readHash() { S.nav = { view: 'overview', ...Object.fromEntries(new URLSearchParams(location.hash.slice(1))) }; }
@@ -87,10 +88,10 @@ function viewOverview() {
     const m = S.model, c = m.manifest.counts || {};
     const tile = (n, l, nav) => h('div', { class: 'tile', style: nav ? 'cursor:pointer' : null, onclick: nav ? () => go(nav) : null }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'muted' }, l));
     const root = h('div', { class: 'body' });
-    root.append(h('h2', null, `Extract ${fmtTime(m.manifest.extractedAt)}`), h('div', { class: 'muted' }, `Tenant software version ${m.version.release || 'unknown'}, build ${m.version.buildDate || '?'}`));
+    root.append(h('h2', null, m.manifest.title ? `${m.manifest.title} ` : `Extract `, h('span', { class: 'muted' }, fmtTime(m.manifest.extractedAt))), h('div', { class: 'muted' }, `Tenant software version ${m.version.release || 'unknown'}, build ${m.version.buildDate || '?'}`));
     if (S.report) {
         const t = S.report.totals;
-        root.append(h('h3', null, `Changes compared with ${S.report.from.timestamp}`), h('div', { class: 'tiles' },
+        root.append(h('h3', null, `Changes compared with ${stampShort(S.report.from)}`), h('div', { class: 'tiles' },
             h('div', { class: 'tile added', style: 'cursor:pointer', onclick: () => go({ view: 'changes' }) }, h('div', { class: 'n' }, `+ ${t.added}`), 'Added'),
             h('div', { class: 'tile changed', style: 'cursor:pointer', onclick: () => go({ view: 'changes' }) }, h('div', { class: 'n' }, `~ ${t.changed}`), 'Changed'),
             h('div', { class: 'tile removed', style: 'cursor:pointer', onclick: () => go({ view: 'changes' }) }, h('div', { class: 'n' }, `− ${t.removed}`), 'Removed')));
@@ -249,10 +250,10 @@ function workflowLayout(w) {
     return { pos, BW, BH, width: 120 + (Math.max(...layers.keys()) + 1) * 230, height: 90 + Math.max(...[...layers.values()].map((l) => l.length)) * 84, hasStart: starts.length > 0 };
 }
 
-function workflowPane(w) {
-    if (!w.states.length) return h('p', { class: 'muted' }, 'This workspace has no workflow.');
-    const L = workflowLayout(w), selSt = S.nav.st, selTr = S.nav.tr, wrap = h('div');
-    const svg = sv('svg', { width: L.width, height: L.height, viewBox: `0 0 ${L.width} ${L.height}` });
+// o: { kindOf(area, id) -> added|changed|removed|null, selSt, selTr, onSt(id), onTr(id), fit }
+function workflowSvg(w, o) {
+    const L = workflowLayout(w), selSt = o.selSt, selTr = o.selTr;
+    const svg = sv('svg', o.fit ? { width: '100%', viewBox: `0 0 ${L.width} ${L.height}` } : { width: L.width, height: L.height, viewBox: `0 0 ${L.width} ${L.height}` });
     svg.append(sv('defs', null, sv('marker', { id: 'arr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, sv('path', { d: 'M0,0 L10,5 L0,10 z', fill: 'var(--mut)' }))));
     const startPos = { x: 28, y: 40 + 22 };
     if (L.hasStart) svg.append(sv('circle', { cx: startPos.x, cy: startPos.y, r: 9, fill: 'var(--fg)' }), sv('text', { x: startPos.x, y: startPos.y + 24, 'text-anchor': 'middle' }, 'Start'));
@@ -269,15 +270,22 @@ function workflowPane(w) {
         return { t, d, lx, ly };
     }).filter(Boolean);
     for (const e of edges) {
-        const kind = S.report ? CH.kind('transitions', `${w.id}/${e.t.id}`) : null, on = String(selTr) === String(e.t.id);
-        svg.append(sv('path', { d: e.d, class: `edge ${kind || ''} ${on ? 'on' : ''}`, 'marker-end': 'url(#arr)' }), sv('path', { d: e.d, class: 'edge-hit', onclick: () => go({ tr: e.t.id, st: null }) }, sv('title', null, e.t.name)),
-            sv('text', { x: e.lx, y: e.ly, 'text-anchor': 'middle', class: 'halo', style: 'cursor:pointer', onclick: () => go({ tr: e.t.id, st: null }) }, e.t.name));
+        const kind = o.kindOf('transitions', e.t.id), on = String(selTr) === String(e.t.id);
+        svg.append(sv('path', { d: e.d, class: `edge ${kind || ''} ${on ? 'on' : ''}`, 'marker-end': 'url(#arr)' }), sv('path', { d: e.d, class: 'edge-hit', onclick: () => o.onTr(e.t.id) }, sv('title', null, e.t.name)),
+            sv('text', { x: e.lx, y: e.ly, 'text-anchor': 'middle', class: 'halo', style: 'cursor:pointer', onclick: () => o.onTr(e.t.id) }, e.t.name));
     }
     for (const s of w.states) {
-        const p = L.pos.get(s.id), kind = S.report ? CH.kind('states', `${w.id}/${s.id}`) : null;
-        svg.append(sv('g', { class: `node st ${s.locked ? 'locked' : ''} ${kind || ''} ${String(selSt) === String(s.id) ? 'on' : ''}`, onclick: () => go({ st: s.id, tr: null }) }, sv('rect', { x: p.x, y: p.y, width: p.w, height: p.h, rx: 8 }),
+        const p = L.pos.get(s.id), kind = o.kindOf('states', s.id);
+        svg.append(sv('g', { class: `node st ${s.locked ? 'locked' : ''} ${kind || ''} ${String(selSt) === String(s.id) ? 'on' : ''}`, onclick: () => o.onSt(s.id) }, sv('rect', { x: p.x, y: p.y, width: p.w, height: p.h, rx: 8 }),
             sv('text', { x: p.x + p.w / 2, y: p.y + p.h / 2 + 4, 'text-anchor': 'middle', style: 'font-weight:600' }, s.name.length > 22 ? s.name.slice(0, 21) + '…' : s.name), sv('title', null, `${s.name}${s.locked ? ' (locked)' : ''}`)));
     }
+    return svg;
+}
+
+function workflowPane(w) {
+    if (!w.states.length) return h('p', { class: 'muted' }, 'This workspace has no workflow.');
+    const selSt = S.nav.st, selTr = S.nav.tr, wrap = h('div');
+    const svg = workflowSvg(w, { selSt, selTr, kindOf: (a, id) => (S.report ? CH.kind(a, `${w.id}/${id}`) : null), onSt: (id) => go({ st: id, tr: null }), onTr: (id) => go({ tr: id, st: null }) });
     wrap.append(h('div', { class: 'muted' }, 'Layout is generated automatically (the tenant diagram positions are not part of the configuration). Dashed border: locked state. Click a state or transition.'),
         h('div', { style: 'overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:6px' }, svg));
     const panel = h('div', { class: 'panel' });
@@ -451,33 +459,226 @@ function viewTimeline() {
 }
 
 // ---- changes (compare mode) ------------------------------------------------------------------------------------------
+const KIND_LABEL = { added: 'Added', changed: 'Changed', removed: 'Removed' };
+const KIND_GLYPH = { added: '+', changed: '~', removed: '−' };
+const TYPE_ORDER = ['Added elements', 'Removed elements', 'Labels and descriptions', 'Sequence and layout', 'Validation', 'Visibility and editability', 'Data type and defaults', 'Permissions and access', 'Script source', 'Other'];
+const wsOf = (c) => (c.workspaceId == null ? '' : String(c.workspaceId));
+const wsNameAny = (id) => M.ws(id)?.name ?? S.baseModel?.workspaces.find((w) => String(w.id) === String(id))?.name ?? `#${id}`;
+const stampShort = (x) => `${x.title ? x.title + ' · ' : ''}${stampOf(x.timestamp)}`;
+
+// kind of an element as seen on one side of the comparison: before shows removed and changed, after shows added and changed
+function sideKind(area, key, side) {
+    const k = CH.kind(area, key);
+    if (!k) return null;
+    if (k === 'changed') return 'changed';
+    return (side === 'before') === (k === 'removed') ? k : null;
+}
+
+// the stored element of an extract that a change refers to
+function findEntity(model, area, key) {
+    if (!model) return null;
+    const [a, b, c] = String(key).split('/'), ws = (id) => model.workspaces.find((w) => String(w.id) === String(id)), same = (x, y) => String(x) === String(y);
+    switch (area) {
+        case 'workspaces': return ws(key);
+        case 'tabs': return ws(a)?.tabs.find((t) => same(t.viewId, b));
+        case 'sections': return ws(a)?.sections.find((s) => same(s.id, b));
+        case 'fields': { const w = ws(a); if (!w) return null; if (b === 'details') return w.fields.find((f) => same(f.id, c)); if (b === 'grid') return w.gridFields.find((f) => same(f.id, c)); return w.bomViews.find((v) => same('bom' + v.id, b))?.fields.find((f) => same(f.id, c)); }
+        case 'states': return ws(a)?.states.find((s) => same(s.id, b));
+        case 'transitions': return ws(a)?.transitions.find((t) => same(t.id, b));
+        case 'computed': return model.computed.find((x) => `${x.workspaceId}/${x.view}/${x.fieldId}` === String(key));
+        case 'relationships': return model.relations.find((r) => `${r.workspaceId}|${r.type}|${r.relatedWorkspaceId}` === String(key));
+        case 'picklists': return model.picklists.find((p) => same(p.id, key));
+        case 'scripts': return model.scripts.find((s) => same(s.id, key));
+        case 'users': return model.users.find((u) => same(u.userId, key));
+        case 'groups': return model.groups.find((g) => same(g.id, key));
+        case 'roles': return model.roles.find((r) => same(r.id, key));
+        case 'menu': return model.categories.find((c2) => c2.name === key);
+        case 'tenant': return key === 'version' ? model.version : model.settings.find((s) => s.type === key);
+        default: return null;
+    }
+}
+
+// one row per difference, shared by the list and the slide-in
+function detailRow(d) {
+    if (d.added || d.removed) return h('tr', null, h('td', null, d.path), h('td', { colspan: 2 }, (d.removed || []).map((x) => h('span', { class: 'chip', style: 'color:var(--rem)' }, '− ' + x)), (d.added || []).map((x) => h('span', { class: 'chip', style: 'color:var(--add)' }, '+ ' + x))));
+    return h('tr', null, h('td', null, d.path), h('td', { class: 'before' }, fmtVal(d.from)), h('td', { class: 'after' }, fmtVal(d.to)));
+}
+const detailSummary = (c) => {
+    const ds = (c.details || []).filter((d) => !d.source);
+    if (c.details?.some((d) => d.source) && !ds.length) return 'script source changed';
+    if (ds.length === 1) { const d = ds[0]; return d.added || d.removed ? `${d.path}: ${[...(d.added || []).map((x) => '+' + x), ...(d.removed || []).map((x) => '−' + x)].join(' ')}` : `${d.path}: ${plain(d.from)} → ${plain(d.to)}`; }
+    return ds.length ? `${ds.length} differences` : '';
+};
+
 function viewChanges() {
     const root = h('div', { class: 'body' });
     if (!S.report) { root.append(h('h2', null, 'Changes'), h('p', { class: 'muted' }, 'Choose an older extract in "Compare with" (top right) to see what changed.')); return root; }
-    const r = S.report, t = r.totals, sel = S.nav.area || '';
-    root.append(h('h2', null, 'Changes'), h('div', { class: 'muted' }, `${r.from.timestamp} (${r.from.tenantVersion || '?'}) → ${r.to.timestamp} (${r.to.tenantVersion || '?'})`));
+    const r = S.report, t = r.totals, nav = S.nav, areas = r.areas.filter((a) => a.total);
+    root.append(h('h2', null, 'Changes'), h('div', { class: 'muted' }, `${stampShort(r.from)} (${r.from.tenantVersion || '?'}) → ${stampShort(r.to)} (${r.to.tenantVersion || '?'})`));
     if (r.from.tenantVersion && r.to.tenantVersion && r.from.tenantVersion !== r.to.tenantVersion) root.append(h('div', { class: 'panel', style: 'background:var(--chgbg)' }, `The tenant software version changed (${r.from.tenantVersion} → ${r.to.tenantVersion}). Some differences may result from the update.`));
-    root.append(h('div', { class: 'tiles' }, [['added', '+', t.added], ['changed', '~', t.changed], ['removed', '−', t.removed]].map(([k, g, n]) => h('div', { class: 'tile ' + k }, h('div', { class: 'n' }, `${g} ${n}`), k[0].toUpperCase() + k.slice(1)))));
-    const areas = r.areas.filter((a) => a.total), mx = Math.max(1, ...areas.map((a) => a.total));
+    root.append(h('div', { class: 'tiles' }, ['added', 'changed', 'removed'].map((k) => h('div', { class: 'tile ' + k }, h('div', { class: 'n' }, `${KIND_GLYPH[k]} ${t[k]}`), KIND_LABEL[k]))));
     if (!areas.length) { root.append(h('p', null, 'No configuration differences between these two extracts.')); return root; }
-    root.append(h('h3', null, 'Changes per area'), areas.map((a) => h('div', { class: 'bar', style: 'cursor:pointer', onclick: () => go({ area: a.key }) }, h('span', { class: 'l' }, a.title),
-        ['added', 'changed', 'removed'].map((k) => h('span', { class: 'b', style: `width:${(a[k] / mx) * 360}px;background:var(--${{ added: 'add', changed: 'chg', removed: 'rem' }[k]}-fill);margin-right:1px`, title: `${k}: ${a[k]}` })), a.total)));
-    for (const a of areas.filter((x) => !sel || x.key === sel)) {
-        root.append(h('h3', null, a.title, ' ', h('span', { class: 'muted' }, a.total)));
-        let ctx = null;
-        for (const c of a.changes.slice(0, 400)) {
-            if (c.context !== ctx) { ctx = c.context; if (ctx) root.append(h('div', { class: 'group' }, ctx)); }
-            const head = h('div', null, badge(c.kind), ' ', h('strong', null, c.name), c.previousName ? h('span', { class: 'muted' }, ` (was ${c.previousName})`) : null);
-            if (!c.details?.length) { root.append(h('div', { class: 'card' }, h('div', { class: 'c' }, head))); continue; }
-            const t2 = h('table', null, h('tr', null, ['Property', 'Before', 'After'].map((x) => h('th', null, x))), c.details.map((d) => d.source ? h('tr', null, h('td', null, d.path), h('td', { colspan: 2 }, h('pre', { class: 'src' }, d.source.map(([k, l]) => h('span', { class: k === '+' ? 'ln-add' : k === '-' ? 'ln-rem' : 'ln-ctx' }, `${k} ${l}`)))))
-                : d.added || d.removed ? h('tr', null, h('td', null, d.path), h('td', { colspan: 2 }, (d.removed || []).map((x) => h('span', { class: 'chip', style: 'color:var(--rem)' }, '− ' + x)), (d.added || []).map((x) => h('span', { class: 'chip', style: 'color:var(--add)' }, '+ ' + x))))
-                : h('tr', null, h('td', null, d.path), h('td', { style: 'background:var(--rembg)' }, fmtVal(d.from)), h('td', { style: 'background:var(--addbg)' }, fmtVal(d.to)))));
-            const det = h('details', { class: 'card' }, h('summary', { class: 't' }, head), h('div', { class: 'c' }, t2));
-            root.append(det);
+
+    const all = areas.flatMap((a) => a.changes.map((c) => ({ ...c, area: a.key, areaTitle: a.title })));
+    const areaIdx = new Map(r.areas.map((a, i) => [a.key, i]));
+    const stack = (n, mx, scale) => ['added', 'changed', 'removed'].map((k) => (n[k] ? h('span', { class: 'b', style: `width:${Math.max(3, (n[k] / mx) * scale)}px;background:var(--${{ added: 'add', changed: 'chg', removed: 'rem' }[k]}-fill);margin-right:1px`, title: `${KIND_LABEL[k]}: ${n[k]}` }) : null));
+
+    // ---- summary: by area and by workspace
+    const byWs = new Map();
+    for (const c of all) { const k = wsOf(c) || '_'; if (!byWs.has(k)) byWs.set(k, { added: 0, changed: 0, removed: 0, total: 0, areas: new Map() }); const e = byWs.get(k); e[c.kind]++; e.total++; e.areas.set(c.areaTitle, (e.areas.get(c.areaTitle) || 0) + 1); }
+    const wsRows = [...byWs].sort((a, b) => (a[0] === '_') - (b[0] === '_') || b[1].total - a[1].total || cmp(wsNameAny(a[0]), wsNameAny(b[0])));
+    const mxA = Math.max(1, ...areas.map((a) => a.total)), mxW = Math.max(1, ...wsRows.map(([, e]) => e.total));
+    root.append(h('div', { class: 'row', style: 'margin-top:var(--sp-8)' },
+        h('div', { style: 'flex:1;min-width:360px' }, h('h3', null, 'Changes by area'), areas.map((a) => h('div', { class: 'bar link' + (nav.area === a.key ? ' on' : ''), title: 'Open this area', onclick: () => go({ area: a.key, climit: null }) }, h('span', { class: 'l' }, a.title), stack(a, mxA, 260), a.total))),
+        h('div', { style: 'flex:1;min-width:360px' }, h('h3', null, 'Changes by workspace'), wsRows.map(([k, e]) => h('div', { class: 'bar link' + (nav.cws === k ? ' on' : ''), title: [...e.areas].map(([n, c]) => `${n}: ${c}`).join('\n'), onclick: () => go({ cws: nav.cws === k ? null : k, climit: null }) },
+            h('span', { class: 'l' }, k === '_' ? 'Not workspace-specific' : wsNameAny(k)), stack(e, mxW, 260), e.total)))));
+
+    // ---- filters and area tabs
+    const kindF = nav.ck || '', wsF = nav.cws || '', q = (nav.cq || '').toLowerCase(), group = nav.cg === 'type' ? 'type' : 'item', sel = areas.some((a) => a.key === nav.area) ? nav.area : '';
+    const pass = (c) => (!wsF || (wsOf(c) || '_') === wsF) && (!kindF || c.kind === kindF) && (!q || `${c.name} ${c.context} ${c.previousName || ''} ${(c.details || []).map((d) => d.path).join(' ')}`.toLowerCase().includes(q));
+    const visible = all.filter(pass), inArea = (x) => !sel || x.area === sel;
+    root.append(h('h3', null, 'Review changes'), h('div', { class: 'tabs' }, [['', 'All', visible.length], ...areas.map((a) => [a.key, a.title, visible.filter((c) => c.area === a.key).length])].map(([k, l, n]) =>
+        h('a', { class: (k === sel ? 'on ' : '') + (n ? '' : 'dim'), onclick: () => go({ area: k || null, climit: null }) }, l, ' ', h('span', { class: 'cnt' }, n)))));
+    const opt = (cur, rows) => rows.map(([v, l]) => h('option', { value: v, selected: v === cur }, l));
+    root.append(h('div', { class: 'filters' },
+        h('label', null, 'Workspace ', h('select', { onchange: (e) => go({ cws: e.target.value || null, climit: null }) }, opt(wsF, [['', 'All workspaces'], ...wsRows.map(([k]) => [k, k === '_' ? 'Not workspace-specific' : wsNameAny(k)])]))),
+        h('label', null, 'Kind ', h('select', { onchange: (e) => go({ ck: e.target.value || null, climit: null }) }, opt(kindF, [['', 'Added, changed, removed'], ['added', 'Added'], ['changed', 'Changed'], ['removed', 'Removed']]))),
+        h('label', null, 'Group changes by ', h('select', { onchange: (e) => go({ cg: e.target.value === 'item' ? null : e.target.value }) }, opt(group, [['item', 'Item (by workspace)'], ['type', 'Type of change']]))),
+        h('input', { type: 'search', placeholder: 'Search changes', value: nav.cq || '', onchange: (e) => go({ cq: e.target.value || null, climit: null }) }),
+        wsF || kindF || nav.cq ? h('a', { class: 'btn', onclick: () => go({ cws: null, ck: null, cq: null, climit: null }) }, 'Clear filters ×') : null));
+
+    // ---- list
+    const items = visible.filter(inArea), limit = Number(nav.climit || 300), open = nav.item, id = (c) => `${c.area}|${c.key}`;
+    if (!items.length) { root.append(h('p', { class: 'muted' }, 'No changes match the filters.')); return root; }
+    const head = (c) => [badge(c.kind), ' ', h('strong', null, c.name), c.previousName ? h('span', { class: 'muted' }, ` (was ${c.previousName})`) : null];
+    const list = h('div', { class: 'chglist' });
+    let shown = 0;
+    if (group === 'item') {
+        const groups = new Map();
+        for (const c of items) { const g = wsOf(c) ? wsNameAny(wsOf(c)) : sel ? r.areas[areaIdx.get(sel)].title : c.areaTitle; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
+        for (const [g, cs] of [...groups].sort((a, b) => cmp(a[0], b[0]))) {
+            if (shown >= limit) break;
+            list.append(h('div', { class: 'group' }, `${g} (${cs.length})`));
+            for (const c of cs.sort((a, b) => areaIdx.get(a.area) - areaIdx.get(b.area) || cmp(a.kind, b.kind) || cmp(a.name, b.name))) {
+                if (shown++ >= limit) break;
+                const cats = [...new Set((c.details || []).map((d) => d.category))];
+                list.append(h('div', { class: 'chgrow' + (open === id(c) ? ' on' : ''), tabindex: 0, onclick: () => go({ item: id(c) }), onkeydown: (e) => { if (e.key === 'Enter') go({ item: id(c) }); } }, head(c), sel ? null : h('span', { class: 'chip' }, c.areaTitle), cats.map((x) => h('span', { class: 'cat' }, x)), h('span', { class: 'muted sum' }, detailSummary(c))));
+            }
         }
-        if (a.changes.length > 400) root.append(h('p', { class: 'muted' }, `… ${a.changes.length - 400} more (open the HTML report for the full list)`));
+    } else {
+        const groups = new Map();
+        for (const c of items) {
+            if (c.kind !== 'changed') { const g = c.kind === 'added' ? 'Added elements' : 'Removed elements'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ c, d: null }); continue; }
+            for (const d of c.details) { if (!groups.has(d.category)) groups.set(d.category, []); groups.get(d.category).push({ c, d }); }
+        }
+        for (const [g, rows] of [...groups].sort((a, b) => TYPE_ORDER.indexOf(a[0]) - TYPE_ORDER.indexOf(b[0]))) {
+            if (shown >= limit) break;
+            list.append(h('div', { class: 'group' }, `${g} (${rows.length})`));
+            for (const { c, d } of rows.sort((a, b) => cmp(wsOf(a.c) ? wsNameAny(wsOf(a.c)) : '', wsOf(b.c) ? wsNameAny(wsOf(b.c)) : '') || areaIdx.get(a.c.area) - areaIdx.get(b.c.area) || cmp(a.c.name, b.c.name))) {
+                if (shown++ >= limit) break;
+                const txt = !d ? '' : d.source ? 'script source changed' : d.added || d.removed ? `${d.path}: ${[...(d.added || []).map((x) => '+' + x), ...(d.removed || []).map((x) => '−' + x)].join(' ')}` : `${d.path}: ${plain(d.from)} → ${plain(d.to)}`;
+                list.append(h('div', { class: 'chgrow' + (open === id(c) ? ' on' : ''), tabindex: 0, onclick: () => go({ item: id(c) }), onkeydown: (e) => { if (e.key === 'Enter') go({ item: id(c) }); } }, head(c), h('span', { class: 'muted' }, wsOf(c) ? wsNameAny(wsOf(c)) : null, sel ? null : ` · ${c.areaTitle}`), h('span', { class: 'muted sum' }, txt)));
+            }
+        }
     }
+    root.append(list, items.length > shown ? h('p', null, h('a', { class: 'btn', onclick: () => go({ climit: limit + 300 }) }, `Show more (${items.length - shown} left)`)) : null);
     return root;
+}
+
+// ---- slide-in with the details of one change --------------------------------------------------------------------------
+function entityKv(e) {
+    if (!e) return h('p', { class: 'muted' }, 'No further details are stored for this element.');
+    const rows = Object.entries(e).filter(([k, v]) => !/link|^dir$/i.test(k) && v !== null && v !== undefined && v !== '' && v !== false).map(([k, v]) => [k, Array.isArray(v) ? (v.length && typeof v[0] !== 'object' ? v.join(', ') : `${v.length} entries`) : typeof v === 'object' ? (v.title ?? JSON.stringify(v)) : String(v)]);
+    return rows.length ? kv(rows.flat()) : h('p', { class: 'muted' }, 'No properties.');
+}
+
+// the details form of a workspace as it was on one side, with changed fields highlighted
+function formPreview(w, side, area, key) {
+    const parts = String(key).split('/'), which = area === 'fields' ? parts[1] : 'details';
+    const row = (f, prefix) => {
+        const fk = `${w.id}/${prefix}${f.id}`, kind = sideKind('fields', fk, side), focus = area === 'fields' && key === fk;
+        const notes = [f.editability, f.visibility === 'NEVER' ? 'hidden' : '', f.picklist ? f.picklist.replace('CUSTOM_LOOKUP_', '') : '', f.derived ? 'derived' : '', f.defaultValue ? `default ${f.defaultValue}` : '', (Array.isArray(f.validators) ? f.validators : []).map((v) => v.validatorName).join(', ')].filter(Boolean).join(' · ');
+        return h('div', { class: `frow ${kind || ''} ${focus ? 'focus' : ''}` }, h('span', { class: 'fl' }, f.formulaField ? h('span', { class: 'comp' }, 'ƒ ') : null, f.name), h('span', { class: 'ft' }, f.type), h('span', { class: 'fn muted' }, notes));
+    };
+    if (which !== 'details') {
+        const list = which === 'grid' ? w.gridFields : (w.bomViews.find((v) => 'bom' + v.id === which)?.fields || []);
+        return h('div', { class: 'card' }, h('div', { class: 'ct' }, which === 'grid' ? 'Grid columns' : 'BOM view'), h('div', { class: 'c' }, list.map((f) => row(f, which + '/'))));
+    }
+    const by = new Map(); for (const f of w.fields) { const k = f.section || '(no section)'; if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+    const order = w.sections.map((s) => s.name), out = h('div');
+    for (const [name, fields] of [...by].sort((a, b) => (order.indexOf(a[0]) + 1 || 999) - (order.indexOf(b[0]) + 1 || 999))) {
+        const sc = w.sections.find((s) => s.name === name), sk = sc ? sideKind('sections', `${w.id}/${sc.id}`, side) : null;
+        fields.sort((a, b) => (sc ? sc.fields.indexOf(a.id) - sc.fields.indexOf(b.id) : 0));
+        out.append(h('div', { class: 'card' + (area === 'sections' && sc && key === `${w.id}/${sc.id}` ? ' focus' : '') }, h('div', { class: `ct ${sk || ''}` }, name, ' ', h('span', { class: 'muted' }, `${fields.length} fields`)), h('div', { class: 'c' }, fields.map((f) => row(f, 'details/')))));
+    }
+    return out;
+}
+
+function workflowPreview(w, side, area, key) {
+    if (!w?.states.length) return h('p', { class: 'muted' }, 'No workflow.');
+    const id = String(key).split('/')[1];
+    return h('div', { class: 'wfbox' }, workflowSvg(w, { fit: true, selSt: area === 'states' ? id : null, selTr: area === 'transitions' ? id : null, kindOf: (a, i) => sideKind(a, `${w.id}/${i}`, side), onSt: () => {}, onTr: () => {} }));
+}
+
+// source diff in two columns; runs of removed and added lines are paired
+function sourceSideBySide(lines) {
+    const rows = []; let i = 0;
+    while (i < lines.length) {
+        const [t, l] = lines[i];
+        if (t === ' ' || t === '…') { rows.push([t, l, t, l]); i++; continue; }
+        const del = [], add = [];
+        while (i < lines.length && lines[i][0] === '-') del.push(lines[i++][1]);
+        while (i < lines.length && lines[i][0] === '+') add.push(lines[i++][1]);
+        for (let k = 0; k < Math.max(del.length, add.length); k++) rows.push([k < del.length ? '-' : null, del[k], k < add.length ? '+' : null, add[k]]);
+    }
+    const cls = (t) => (t === '+' ? 'ln-add' : t === '-' ? 'ln-rem' : 'ln-ctx');
+    return h('div', { class: 'sbs src-sbs' }, [0, 2].map((o) => h('pre', { class: 'src' }, rows.map((x) => h('span', { class: x[o] ? cls(x[o]) : 'ln-ctx' }, x[o] ? (x[o] === '…' ? '…' : x[o + 1]) || ' ' : ' ')))));
+}
+
+function sbs(left, right) {
+    const r = S.report;
+    return h('div', { class: 'sbs' }, h('div', null, h('h3', null, `Before · ${stampShort(r.from)}`), left), h('div', null, h('h3', null, `After · ${stampShort(r.to)}`), right));
+}
+
+function slideBody(c, area) {
+    const wsId = c.workspaceId, wsIn = (m) => (wsId == null || !m ? null : m.workspaces.find((w) => String(w.id) === String(wsId)));
+    const out = h('div');
+    const hasForm = area === 'fields' || area === 'sections', hasFlow = area === 'states' || area === 'transitions';
+    const side = (model, which) => { const w = wsIn(model); return w ? (hasForm ? formPreview(w, which, area, c.key) : workflowPreview(w, which, area, c.key)) : h('p', { class: 'muted' }, 'Does not exist on this side.'); };
+    if (c.kind === 'changed') {
+        if (hasForm || hasFlow) out.append(sbs(side(S.baseModel, 'before'), side(S.model, 'after')));
+        const src = c.details.find((d) => d.source);
+        if (src) out.append(h('h3', null, 'Source'), sourceSideBySide(src.source));
+        const rows = c.details.filter((d) => !d.source);
+        if (rows.length) {
+            const by = new Map(); for (const d of rows) { if (!by.has(d.category)) by.set(d.category, []); by.get(d.category).push(d); }
+            const t = h('table', null, h('tr', null, ['Property', 'Before', 'After'].map((x) => h('th', null, x))));
+            for (const [g, ds] of [...by].sort((a, b) => TYPE_ORDER.indexOf(a[0]) - TYPE_ORDER.indexOf(b[0]))) { t.append(h('tr', { class: 'grp' }, h('td', { colspan: 3 }, g)), ds.map(detailRow)); }
+            out.append(h('h3', null, `${rows.length} ${rows.length === 1 ? 'difference' : 'differences'}`), t);
+        }
+    } else {
+        const model = c.kind === 'added' ? S.model : S.baseModel, which = c.kind === 'added' ? 'after' : 'before';
+        if (hasForm || hasFlow) out.append(h('h3', null, c.kind === 'added' ? 'In the new extract' : 'In the previous extract'), side(model, which));
+        out.append(h('h3', null, `Details of the ${c.kind === 'added' ? 'new' : 'removed'} element`), entityKv(findEntity(model, area, c.key)));
+    }
+    return out;
+}
+
+function drawSlide() {
+    const old = document.getElementById('slide'), item = S.nav.view === 'changes' && S.report ? S.nav.item : null;
+    if (!item) { old?.remove(); S.slideKey = null; return; }
+    if (old && S.slideKey === item) return;
+    old?.remove(); S.slideKey = item;
+    const i = item.indexOf('|'), area = item.slice(0, i), key = item.slice(i + 1), c = CH.get(area, key), A = S.report.areas.find((a) => a.key === area);
+    if (!c) return;
+    const el = h('aside', { id: 'slide', class: 'slide', role: 'dialog', 'aria-label': `${KIND_LABEL[c.kind]} ${c.name}` },
+        h('div', { class: 'slide-h' }, h('div', { class: 'grow' }, h('div', null, badge(c.kind), ' ', h('strong', { style: 'font-size:16px' }, c.name), c.previousName ? h('span', { class: 'muted' }, ` (was ${c.previousName})`) : null),
+            h('div', { class: 'muted' }, `${A.title}${c.workspaceId != null ? ' · ' + wsNameAny(c.workspaceId) : ''}`)),
+            c.workspaceId != null && c.kind !== 'removed' ? h('a', { class: 'btn', onclick: () => go({ view: 'workspaces', ws: c.workspaceId, sub: area === 'states' || area === 'transitions' ? 'workflow' : 'fields', item: null }) }, 'Open workspace') : null,
+            h('a', { class: 'btn', title: 'Close (Esc)', onclick: () => go({ item: null }) }, 'Close ×')),
+        h('div', { class: 'slide-b' }, slideBody(c, area)));
+    document.body.append(el);
+    setTimeout(() => el.querySelector('.frow.focus, .st.on, .edge.on')?.scrollIntoView({ block: 'center' }), 0);
 }
 
 // ---- bootstrap -------------------------------------------------------------------------------------------------------
@@ -488,13 +689,15 @@ function render() {
     const keep = main.scrollTop;
     try { clear(main).append(RENDER[v]()); } catch (e) { clear(main).append(h('pre', { class: 'pad' }, 'Error: ' + e.stack)); }
     main.scrollTop = keep;
+    drawSlide();
 }
 
 async function load(extract, compare) {
     document.getElementById('main').replaceChildren(h('p', { class: 'muted pad' }, 'Loading…'));
     S.cur = extract; S.base = compare || null; setParams(extract, compare);
-    const jobs = [api(`/api/explorer/model?extract=${extract}`), api(`/api/explorer/logs?extract=${extract}`), compare ? api(`/api/explorer/changes?from=${compare}&to=${extract}`) : null];
-    [S.model, S.logs, S.report] = await Promise.all(jobs);
+    const jobs = [api(`/api/explorer/model?extract=${extract}`), api(`/api/explorer/logs?extract=${extract}`), compare ? api(`/api/explorer/changes?from=${compare}&to=${extract}`) : null, compare ? api(`/api/explorer/model?extract=${compare}`) : null];
+    [S.model, S.logs, S.report, S.baseModel] = await Promise.all(jobs);
+    S.slideKey = null;
     CH.build(S.report);
     document.getElementById('btn-excel').href = `/api/explorer/excel?extract=${extract}`;
     const older = S.extracts.filter((e) => e.timestamp < extract);
@@ -522,6 +725,7 @@ function initTheme() {
         sel.append(...S.extracts.slice().reverse().map((e) => h('option', { value: e.timestamp, selected: e.timestamp === extract }, stampLabel(e))));
         sel.addEventListener('change', () => load(sel.value, null));
         document.getElementById('sel-compare').addEventListener('change', (e) => load(S.cur, e.target.value || null));
+        window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.nav.item) go({ item: null }); });
         window.addEventListener('hashchange', () => { readHash(); if (S.model) render(); });
         readHash();
         await load(extract, S.extracts.some((e) => e.timestamp === q.get('compare')) ? q.get('compare') : null);

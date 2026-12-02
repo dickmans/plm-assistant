@@ -2,7 +2,7 @@
 
 ## Folder layout
 ```
-tenant-extracts/<tenant>/<YYYY-MM-DDTHH-MM-SSZ>/      one folder per extract (UTC)
+tenant-extracts/<tenant>/<YYYY-MM-DDTHH-MM-SSZ>[ <Title-slug>]/      one folder per extract (UTC); the optional title (manifest.title) comes after the date
   manifest.json                 tenant, time, tenant version, counts, limitations, warnings
   version.json                  release, build date, source revision (from /version.txt)
   general-settings.json         tenant general settings (revision control, BOM, descriptor formatting, ...)
