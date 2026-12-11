@@ -1,0 +1,17 @@
+{
+    "transport": "powerautomate",
+    "webhookUrl": "https://prod-00.westeurope.logic.azure.com:443/workflows/.../triggers/manual/paths/invoke?...",
+    "secret": "a long random string that the flow checks",
+    "mode": "test",
+    "testRecipients": ["sven.dickmans@autodesk.com"],
+
+    "_smtp_alternative": {
+        "transport": "smtp",
+        "host": "smtp.example.com",
+        "port": 587,
+        "secure": false,
+        "user": "plm-assistant@example.com",
+        "pass": "app password (or set MAIL_PASSWORD)",
+        "from": "PLM assistant <plm-assistant@example.com>"
+    }
+}

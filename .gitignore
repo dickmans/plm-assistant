@@ -7,3 +7,4 @@ config/ppm-mapping.json
 .env
 .env.*
 tenant-extracts/
+config/mail.json

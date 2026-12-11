@@ -8,10 +8,11 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/ppm.test.js test/closedloop.test.js test/fillempty.test.js test/requirements.test.js test/timelines.test.js test/datasources.test.js test/tenantextract.test.js"
+    "test": "node --test test/ppm.test.js test/closedloop.test.js test/fillempty.test.js test/requirements.test.js test/timelines.test.js test/datasources.test.js test/tenantextract.test.js test/digest.test.js"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "nodemailer": "^10.6.3"
   }
 }
